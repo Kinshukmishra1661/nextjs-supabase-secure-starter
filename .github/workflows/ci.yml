@@ -1,0 +1,62 @@
+name: ci
+on: [push, pull_request]
+
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      # Dummy public values so the build can run. Not real keys.
+      NEXT_PUBLIC_SUPABASE_URL: https://demo.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJvbGUiOiJhbm9uIn0.c2lnbmF0dXJlLXRlc3Q
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: No secret keys in the browser bundle
+        run: npm run check:bundle
+      - name: Build must fail if a secret gets a NEXT_PUBLIC_ name
+        run: |
+          if NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY=x npx next build; then
+            echo "Build should have failed"; exit 1
+          fi
+
+  rls:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_PASSWORD: postgres}
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Get the RLS test kit
+        run: |
+          git clone --depth 1 https://github.com/Kinshukmishra1661/supabase-rls-test-kit /tmp/rlskit
+          pip install -r /tmp/rlskit/requirements.txt
+      - name: Build the schema in plain Postgres
+        run: |
+          psql -d postgres -c "create database app"
+          for f in /tmp/rlskit/examples/local/local_supabase_shim.sql supabase/migrations/*.sql supabase/seed.sql; do
+            psql -d app -v ON_ERROR_STOP=1 -f "$f"
+          done
+      - name: Lint and probe RLS
+        run: |
+          cd /tmp/rlskit
+          python -m rlskit all --db-url "postgresql://postgres:postgres@localhost:5432/app" \
+            --spec "$GITHUB_WORKSPACE/supabase/rls-spec.yaml" --md "$GITHUB_WORKSPACE/rls-report.md"
+      - if: always()
+        run: cat rls-report.md >> "$GITHUB_STEP_SUMMARY" || true

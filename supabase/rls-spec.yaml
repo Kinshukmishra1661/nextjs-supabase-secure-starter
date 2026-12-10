@@ -1,0 +1,53 @@
+# RLS checks for supabase-rls-test-kit (https://github.com/Kinshukmishra1661/supabase-rls-test-kit).
+users:
+  anon: {role: anon}
+  olivia: {sub: 00000000-0000-0000-0000-00000000000a}   # owns Launch
+  max:    {sub: 00000000-0000-0000-0000-00000000000b}   # member of Launch
+  eve:    {sub: 00000000-0000-0000-0000-00000000000c}   # owns Secret plan
+
+checks:
+  - {name: anon reads no projects, as: anon, sql: "select count(*) from projects", expect: {error: true}}
+  - {name: max sees only Launch, as: max, sql: "select count(*) from projects", expect: {value: 1}}
+  - name: max cannot read Eve's tasks
+    as: max
+    sql: select count(*) from tasks where project_id = '22222222-0000-0000-0000-000000000002'
+    expect: {value: 0}
+  - name: max cannot add a task to Eve's project
+    as: max
+    sql: insert into tasks (project_id, title, created_by) values ('22222222-0000-0000-0000-000000000002', 'x', '00000000-0000-0000-0000-00000000000b')
+    expect: {error: true}
+  - name: max cannot add a task pretending to be Olivia
+    as: max
+    sql: insert into tasks (project_id, title, created_by) values ('11111111-0000-0000-0000-000000000001', 'x', '00000000-0000-0000-0000-00000000000a')
+    expect: {error: true}
+  - name: max cannot add himself to Eve's project
+    as: max
+    sql: insert into project_members (project_id, user_id) values ('22222222-0000-0000-0000-000000000002', '00000000-0000-0000-0000-00000000000b')
+    expect: {error: true}
+  - name: max cannot rename Launch (owner only)
+    as: max
+    sql: update projects set name = 'mine' where id = '11111111-0000-0000-0000-000000000001'
+    expect: {rowcount: 0}
+  - name: max cannot move a task's author
+    as: max
+    sql: update tasks set created_by = '00000000-0000-0000-0000-00000000000b'
+    expect: {error: true}
+  - name: eve cannot create a project owned by Olivia
+    as: eve
+    sql: insert into projects (name, owner_id) values ('fake', '00000000-0000-0000-0000-00000000000a')
+    expect: {error: true}
+  # must still work
+  - {name: max reads Launch tasks, as: max, sql: "select count(*) from tasks", expect: {value: 2}}
+  - name: max adds a task to Launch
+    as: max
+    sql: insert into tasks (project_id, title) values ('11111111-0000-0000-0000-000000000001', 'ok')
+    expect: {rowcount: 1}
+  - name: max ticks a task
+    as: max
+    sql: update tasks set done = true where project_id = '11111111-0000-0000-0000-000000000001'
+    expect: {rowcount: 2}
+  - {name: eve creates a project, as: eve, sql: "insert into projects (name) values ('New')", expect: {rowcount: 1}}
+  - name: olivia adds eve to Launch
+    as: olivia
+    sql: insert into project_members (project_id, user_id) values ('11111111-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000c')
+    expect: {rowcount: 1}
